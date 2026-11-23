@@ -1,0 +1,145 @@
+// HPSA Shortage Explorer - basic D3 version
+// Reads data/county_discipline.csv and data/designations.csv made by prepare_data.py
+
+const DISC = { mh: "Mental Health", pc: "Primary Care", dn: "Dental Health" };
+let counties = [], designations = [], geo = null;
+let selected = null;
+
+// tooltip div
+const tooltip = d3.select("body").append("div").attr("id", "tooltip");
+
+// load the three files
+Promise.all([
+  d3.csv("../data/county_discipline.csv"),
+  d3.csv("../data/designations.csv"),
+  d3.json("../data/geojson-counties-fips.json"),
+  d3.text("../data/DATA_SOURCE.txt").catch(() => "")
+]).then(([c, d, g, src]) => {
+  counties = c;
+  designations = d;
+  geo = g;
+  if (src.startsWith("MOCK")) d3.select("#note").text("Test data - not the real HRSA numbers yet");
+
+  // fill the state dropdown
+  const states = [...new Set(counties.map(r => r.state))].sort();
+  d3.select("#state").selectAll("option.s").data(states).enter()
+    .append("option").attr("class", "s").attr("value", s => s).text(s => s);
+
+  // draw the map once, then color it in update()
+  const projection = d3.geoAlbersUsa().scale(1300).translate([487, 305]);
+  const path = d3.geoPath(projection);
+  d3.select("#map").selectAll("path").data(geo.features).enter()
+    .append("path").attr("class", "county").attr("d", path)
+    .on("mousemove", showTooltip)
+    .on("mouseout", () => tooltip.style("display", "none"))
+    .on("click", (e, f) => { selected = f.id; update(); });
+
+  // filters
+  d3.selectAll("#disc, #state, #area").on("change", update);
+  d3.select("#min").on("input", function () { d3.select("#minVal").text(this.value); update(); });
+
+  update();
+});
+
+// apply the filters and return the counties to show
+function filtered() {
+  const disc = d3.select("#disc").property("value");
+  const state = d3.select("#state").property("value");
+  const area = d3.select("#area").property("value");
+  const min = +d3.select("#min").property("value");
+  return counties.filter(r => {
+    const score = +r["score_" + disc];
+    if (!(score > 0)) return false;
+    if (state && r.state !== state) return false;
+    if (area === "rural" && r.rural !== "True") return false;
+    if (area === "urban" && r.rural === "True") return false;
+    return score >= min;
+  });
+}
+
+function update() {
+  const disc = d3.select("#disc").property("value");
+  const rows = filtered();
+  const byFips = new Map(rows.map(r => [r.fips, r]));
+  const color = d3.scaleSequential(d3.interpolateReds).domain([0, 26]);
+
+  // summary
+  d3.select("#nCounties").text(rows.length);
+  d3.select("#nFte").text(Math.round(d3.sum(rows, r => +r["fte_" + disc])));
+  d3.select("#avg").text(rows.length ? d3.mean(rows, r => +r["score_" + disc]).toFixed(1) : "-");
+
+  // map colors
+  d3.selectAll(".county")
+    .attr("fill", f => byFips.has(f.id) ? color(+byFips.get(f.id)["score_" + disc]) : "#eee")
+    .classed("selected", f => f.id === selected);
+
+  drawBars(rows, disc);
+  drawScatter(rows, disc);
+  drawDetails(disc);
+}
+
+function showTooltip(event, f) {
+  const disc = d3.select("#disc").property("value");
+  const r = counties.find(c => c.fips === f.id);
+  if (!r) return;
+  const score = +r["score_" + disc];
+  tooltip.style("display", "block")
+    .style("left", (event.pageX + 12) + "px").style("top", (event.pageY + 12) + "px")
+    .html(`<b>${r.county_name}, ${r.state}</b><br>${DISC[disc]} score: ${score || "none"}<br>FTE needed: ${r["fte_" + disc] || 0}<br>Poverty: ${(+r.poverty).toFixed(1)}%`);
+}
+
+function drawBars(rows, disc) {
+  const svg = d3.select("#bars");
+  svg.selectAll("*").remove();
+  const top = rows.slice().sort((a, b) => b["score_" + disc] - a["score_" + disc] || b["fte_" + disc] - a["fte_" + disc]).slice(0, 10);
+  const x = d3.scaleLinear().domain([0, 26]).range([0, 280]);
+  const y = d3.scaleBand().domain(top.map(r => r.fips)).range([10, 290]).padding(0.2);
+  const g = svg.selectAll("g").data(top).enter().append("g")
+    .attr("transform", r => `translate(140, ${y(r.fips)})`)
+    .style("cursor", "pointer")
+    .on("click", (e, r) => { selected = r.fips; update(); });
+  g.append("rect").attr("width", r => x(+r["score_" + disc])).attr("height", y.bandwidth())
+    .attr("fill", r => r.fips === selected ? "#1f77b4" : "#d62728");
+  g.append("text").attr("x", -5).attr("y", y.bandwidth() / 2 + 4).attr("text-anchor", "end").attr("font-size", 11)
+    .text(r => (r.county_name + ", " + r.state).slice(0, 22));
+  g.append("text").attr("x", r => x(+r["score_" + disc]) + 4).attr("y", y.bandwidth() / 2 + 4).attr("font-size", 11)
+    .text(r => r["score_" + disc]);
+}
+
+function drawScatter(rows, disc) {
+  const svg = d3.select("#scatter");
+  svg.selectAll("*").remove();
+  const x = d3.scaleLinear().domain([0, 26]).range([40, 420]);
+  const y = d3.scaleLinear().domain([0, 50]).range([270, 10]);
+  svg.append("g").attr("transform", "translate(0,270)").call(d3.axisBottom(x));
+  svg.append("g").attr("transform", "translate(40,0)").call(d3.axisLeft(y));
+  svg.append("text").attr("x", 230).attr("y", 298).attr("text-anchor", "middle").attr("font-size", 11).text("HPSA score");
+  svg.append("text").attr("transform", "rotate(-90)").attr("x", -140).attr("y", 12).attr("text-anchor", "middle").attr("font-size", 11).text("% below poverty");
+  svg.selectAll("circle").data(rows).enter().append("circle")
+    .attr("cx", r => x(+r["score_" + disc])).attr("cy", r => y(+r.poverty))
+    .attr("r", r => r.fips === selected ? 6 : 3)
+    .attr("fill", r => r.rural === "True" ? "#d62728" : "#1f77b4").attr("opacity", 0.6)
+    .style("cursor", "pointer")
+    .on("click", (e, r) => { selected = r.fips; update(); });
+  svg.append("text").attr("x", 300).attr("y", 20).attr("font-size", 11).attr("fill", "#d62728").text("● rural");
+  svg.append("text").attr("x", 360).attr("y", 20).attr("font-size", 11).attr("fill", "#1f77b4").text("● urban");
+}
+
+function drawDetails(disc) {
+  const box = d3.select("#details");
+  const r = counties.find(c => c.fips === selected);
+  if (!r) { box.text("Click a county on the map."); return; }
+  let html = `<b>${r.county_name}, ${r.state}</b> - ${r.rural === "True" ? "rural" : "urban"}, poverty ${(+r.poverty).toFixed(1)}%
+    <table><tr><th>Discipline</th><th>Score</th><th>FTE needed</th><th>Years designated</th></tr>`;
+  for (const k in DISC) {
+    html += `<tr><td>${DISC[k]}</td><td>${r["score_" + k] || "-"}</td><td>${r["fte_" + k] || "-"}</td><td>${r["years_designated_" + k] || "-"}</td></tr>`;
+  }
+  html += `</table><p>${DISC[disc]} designations in this county:</p><table><tr><th>Name</th><th>Type</th><th>Status</th><th>Score</th><th>FTE</th><th>Designated</th></tr>`;
+  const seen = new Set();
+  designations.filter(d => d.fips === r.fips && d.disc === disc).forEach(d => {
+    if (seen.has(d.hpsa_id)) return;
+    seen.add(d.hpsa_id);
+    html += `<tr><td>${d.name}</td><td>${d.type}</td><td>${d.status}</td><td>${d.score}</td><td>${d.fte}</td><td>${(d.designated || "").slice(0, 10)}</td></tr>`;
+  });
+  box.html(html + "</table>");
+}

@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>HPSA Shortage Explorer</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <h1>HPSA Shortage Explorer</h1>
+  <p id="note" class="note"></p>
+
+  <div class="row">
+    <!-- filters -->
+    <div class="filters">
+      <h3>Filters</h3>
+
+      <label>Discipline</label>
+      <select id="disc">
+        <option value="mh">Mental Health</option>
+        <option value="pc">Primary Care</option>
+        <option value="dn">Dental Health</option>
+      </select>
+
+      <label>State</label>
+      <select id="state"><option value="">All</option></select>
+
+      <label>Rural / urban</label>
+      <select id="area">
+        <option value="both">Both</option>
+        <option value="rural">Rural only</option>
+        <option value="urban">Urban only</option>
+      </select>
+
+      <label>Minimum score: <span id="minVal">0</span></label>
+      <input type="range" id="min" min="0" max="26" value="0">
+
+      <h3>Summary</h3>
+      <p>Counties with a shortage: <b id="nCounties">-</b></p>
+      <p>Providers needed (FTE): <b id="nFte">-</b></p>
+      <p>Average score: <b id="avg">-</b></p>
+    </div>
+
+    <!-- map -->
+    <div class="map">
+      <svg id="map" viewBox="0 0 975 610"></svg>
+      <p class="small">Darker red = higher HPSA score. Hover for values, click a county for details.</p>
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="half">
+      <h3>Top 10 counties by score</h3>
+      <svg id="bars" width="440" height="300"></svg>
+    </div>
+    <div class="half">
+      <h3>Score vs poverty</h3>
+      <svg id="scatter" width="440" height="300"></svg>
+    </div>
+  </div>
+
+  <h3>County details</h3>
+  <div id="details">Click a county on the map.</div>
+
+  <script src="vendor/d3.min.js"></script>
+  <script src="script.js"></script>
+</body>
+</html>
