@@ -5,6 +5,7 @@ const DISC = { mh: "Mental Health", pc: "Primary Care", dn: "Dental Health" };
 let counties = [], designations = [], geo = null;
 let selected = null;
 
+
 // tooltip div
 const tooltip = d3.select("body").append("div").attr("id", "tooltip");
 
@@ -61,7 +62,8 @@ function update() {
   const disc = d3.select("#disc").property("value");
   const rows = filtered();
   const byFips = new Map(rows.map(r => [r.fips, r]));
-  const color = d3.scaleSequential(d3.interpolateReds).domain([0, 26]);
+  const scores = rows.map(r => +r["score_" + disc]);
+  const color = d3.scaleSequential(d3.interpolateYlOrRd).domain([d3.min(scores) || 0, d3.max(scores) || 26]);
 
   // summary
   d3.select("#nCounties").text(rows.length);
@@ -76,6 +78,19 @@ function update() {
   drawBars(rows, disc);
   drawScatter(rows, disc);
   drawDetails(disc);
+  drawLegend(color);
+}
+function drawLegend(color) {
+  const svg = d3.select("#map");
+  svg.selectAll(".legend").remove();
+  const g = svg.append("g").attr("class", "legend").attr("transform", "translate(600, 580)");
+  const [lo, hi] = color.domain();
+  d3.range(0, 200, 4).forEach(i => {
+    g.append("rect").attr("x", i).attr("width", 4).attr("height", 10).attr("fill", color(lo + (hi - lo) * i / 200));
+  });
+  g.append("text").attr("y", 22).attr("font-size", 11).text(lo);
+  g.append("text").attr("x", 200).attr("y", 22).attr("font-size", 11).attr("text-anchor", "end").text(hi);
+  g.append("text").attr("y", -4).attr("font-size", 11).text("HPSA score");
 }
 
 function showTooltip(event, f) {
@@ -115,14 +130,14 @@ function drawScatter(rows, disc) {
   svg.append("g").attr("transform", "translate(40,0)").call(d3.axisLeft(y));
   svg.append("text").attr("x", 230).attr("y", 298).attr("text-anchor", "middle").attr("font-size", 11).text("HPSA score");
   svg.append("text").attr("transform", "rotate(-90)").attr("x", -140).attr("y", 12).attr("text-anchor", "middle").attr("font-size", 11).text("% below poverty");
-  svg.selectAll("circle").data(rows).enter().append("circle")
+  svg.selectAll("circle").data(rows.filter(r => r.poverty !== "")).enter().append("circle")
     .attr("cx", r => x(+r["score_" + disc])).attr("cy", r => y(+r.poverty))
     .attr("r", r => r.fips === selected ? 6 : 3)
-    .attr("fill", r => r.rural === "True" ? "#d62728" : "#1f77b4").attr("opacity", 0.6)
+    .attr("fill", r => r.rural === "True" ? "#e08214" : "#5e3c99").attr("opacity", 0.6)
     .style("cursor", "pointer")
     .on("click", (e, r) => { selected = r.fips; update(); });
-  svg.append("text").attr("x", 300).attr("y", 20).attr("font-size", 11).attr("fill", "#d62728").text("● rural");
-  svg.append("text").attr("x", 360).attr("y", 20).attr("font-size", 11).attr("fill", "#1f77b4").text("● urban");
+  svg.append("text").attr("x", 300).attr("y", 20).attr("font-size", 11).attr("fill", "#e08214").text("● rural");
+  svg.append("text").attr("x", 360).attr("y", 20).attr("font-size", 11).attr("fill", "#5e3c99").text("● urban");
 }
 
 function drawDetails(disc) {
