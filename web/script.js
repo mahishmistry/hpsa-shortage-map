@@ -4,6 +4,7 @@
 const DISC = { mh: "Mental Health", pc: "Primary Care", dn: "Dental Health" };
 let counties = [], designations = [], geo = null;
 let selected = null;
+let brushBox = null;   // {x0, x1, y0, y1} in data units, from the scatterplot brush
 let home = null;       // county row picked as "home"
 let zoomK = 1;         // current map zoom, used to keep the home dot the same size
 let lastState = "";    // so we only zoom when the state dropdown changes
@@ -63,6 +64,7 @@ Promise.all([
     d3.select("#home").property("value", r.county_name);
     update();
   });
+    d3.select("#clearBrush").on("click", () => { brushBox = null; update(); });
   update();
 });
 
@@ -104,22 +106,32 @@ function filtered() {
   });
 }
 
+// keep only the counties inside the scatterplot brush box
+function inBrush(r, disc) {
+  if (!brushBox) return true;
+  if (r.poverty === "") return false;
+  const s = +r["score_" + disc], p = +r.poverty;
+  return s >= brushBox.x0 && s <= brushBox.x1 && p >= brushBox.y0 && p <= brushBox.y1;
+}
+
 function update() {
   const disc = d3.select("#disc").property("value");
   const measure = d3.select("#measure").property("value");
-  const rows = filtered();
-  const byFips = new Map(rows.map(r => [r.fips, r]));
+  const rows = filtered();                           // used by the scatterplot
+  const shown = rows.filter(r => inBrush(r, disc));  // used by everything else
+  const byFips = new Map(shown.map(r => [r.fips, r]));
 
   // red scale for severity, blue scale for time, so red always means "how bad"
-  const vals = rows.map(r => value(r, disc)).filter(v => !isNaN(v));
+  const vals = shown.map(r => value(r, disc)).filter(v => !isNaN(v));
   const scheme = measure === "years" ? d3.interpolateBlues : d3.interpolateYlOrRd;
   const lo = d3.min(vals) || 0, hi = d3.max(vals) || 26;
   const color = d3.scaleSequential(scheme).domain([lo, hi === lo ? lo + 1 : hi]);
 
   // summary
-  d3.select("#nCounties").text(rows.length);
-  d3.select("#nFte").text(Math.round(d3.sum(rows, r => +r["fte_" + disc])));
-  d3.select("#avg").text(rows.length ? d3.mean(rows, r => +r["score_" + disc]).toFixed(1) : "-");
+  d3.select("#nCounties").text(shown.length);
+  d3.select("#nFte").text(Math.round(d3.sum(shown, r => +r["fte_" + disc])));
+  d3.select("#avg").text(shown.length ? d3.mean(shown, r => +r["score_" + disc]).toFixed(1) : "-");
+  d3.select("#brushNote").text(brushBox ? "Filtered by the box on the scatterplot." : "");
 
   // map colors
   d3.selectAll(".county")
@@ -135,11 +147,12 @@ function update() {
   if (zoomKey !== lastState) { zoomTo(state); lastState = zoomKey; }
   drawHome();
 
-  drawBars(rows, disc, measure);
+  drawBars(shown, disc, measure);
   drawScatter(rows, disc);
   drawDetails(disc);
   drawLegend(color, measure);
 }
+
 // zoom the map to the counties near home, or the chosen state, or back out to the whole country
 function zoomTo(state) {
   let k = 1, tx = 0, ty = 0;   // scale 1 and no move = the whole country
@@ -241,14 +254,31 @@ function drawScatter(rows, disc) {
   svg.append("g").attr("transform", "translate(40,0)").call(d3.axisLeft(y));
   svg.append("text").attr("x", 240).attr("y", 310).attr("text-anchor", "middle").attr("font-size", 11).text("HPSA score");
   svg.append("text").attr("transform", "rotate(-90)").attr("x", -140).attr("y", 12).attr("text-anchor", "middle").attr("font-size", 11).text("% below poverty");
-  svg.selectAll("circle").data(rows.filter(r => r.poverty !== "")).enter().append("circle")
+
+  // brush goes under the points so points can still be clicked
+  const brush = d3.brush().extent([[40, 10], [440, 270]]).on("end", event => {
+    if (!event.sourceEvent) return;   // ignore the brush.move we call below
+    if (!event.selection) { brushBox = null; }
+    else {
+      const [[px0, py0], [px1, py1]] = event.selection;
+      brushBox = { x0: x.invert(px0), x1: x.invert(px1), y0: y.invert(py1), y1: y.invert(py0) };
+    }
+    update();
+  });
+  const bg = svg.append("g").attr("class", "brush").call(brush);
+  if (brushBox) bg.call(brush.move, [[x(brushBox.x0), y(brushBox.y1)], [x(brushBox.x1), y(brushBox.y0)]]);
+
+  svg.selectAll("circle.pt").data(rows.filter(r => r.poverty !== "")).enter().append("circle")
+    .attr("class", "pt")
     .attr("cx", r => x(+r["score_" + disc])).attr("cy", r => y(+r.poverty))
     .attr("r", r => r.fips === selected ? 6 : 3)
-    .attr("fill", r => r.rural === "True" ? "#e08214" : "#5e3c99").attr("opacity", 0.6)
+    .attr("stroke", r => r.fips === selected ? "#000" : "none")
+    .attr("fill", r => !inBrush(r, disc) ? "#ccc" : (r.rural === "True" ? "#e08214" : "#5e3c99"))
+    .attr("opacity", r => inBrush(r, disc) ? 0.6 : 0.3)
     .style("cursor", "pointer")
     .on("click", (e, r) => { selected = r.fips; update(); });
-  svg.append("text").attr("x", 330).attr("y", 20).attr("font-size", 11).attr("fill", "#e08214").text("● rural");
-  svg.append("text").attr("x", 385).attr("y", 20).attr("font-size", 11).attr("fill", "#5e3c99").text("● urban");
+  svg.append("text").attr("x", 330).attr("y", 20).attr("font-size", 11).attr("fill", "#e08214").style("pointer-events", "none").text("● rural");
+  svg.append("text").attr("x", 385).attr("y", 20).attr("font-size", 11).attr("fill", "#5e3c99").style("pointer-events", "none").text("● urban");
 }
 
 function drawDetails(disc) {
