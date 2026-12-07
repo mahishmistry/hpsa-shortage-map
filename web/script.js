@@ -4,6 +4,8 @@
 const DISC = { mh: "Mental Health", pc: "Primary Care", dn: "Dental Health" };
 let counties = [], designations = [], geo = null;
 let selected = null;
+let lastState = "";    // so we only zoom when the state dropdown changes
+let projection, path;  // the map projection, shared with zoomTo()
 
 
 // tooltip div
@@ -28,9 +30,10 @@ Promise.all([
     .append("option").attr("class", "s").attr("value", s => s).text(s => s);
 
   // draw the map once, then color it in update()
-  const projection = d3.geoAlbersUsa().scale(1300).translate([487, 305]);
-  const path = d3.geoPath(projection);
-  d3.select("#map").selectAll("path").data(geo.features).enter()
+  projection = d3.geoAlbersUsa().scale(1300).translate([487, 305]);
+  path = d3.geoPath(projection);
+  const zg = d3.select("#map").append("g").attr("id", "zoomg");   // a group we can zoom
+  zg.selectAll("path").data(geo.features).enter()
     .append("path").attr("class", "county").attr("d", path)
     .on("mousemove", showTooltip)
     .on("mouseout", () => tooltip.style("display", "none"))
@@ -76,12 +79,31 @@ function update() {
     .attr("fill", f => byFips.has(f.id) ? color(+byFips.get(f.id)["score_" + disc]) : "#eee")
     .classed("selected", f => f.id === selected);
   d3.selectAll(".county.selected").raise();   // so its black outline is not hidden by neighbors
-
+  const state = d3.select("#state").property("value");
+  if (state !== lastState) { zoomTo(state); lastState = state; }
   drawBars(rows, disc);
   drawScatter(rows, disc);
   drawDetails(disc);
   drawLegend(color);
 }
+// zoom the map to the chosen state, or back out to the whole country
+function zoomTo(state) {
+  let k = 1, tx = 0, ty = 0;   // scale 1 and no move = the whole country
+  if (state) {
+    const prefixes = new Set(counties.filter(r => r.state === state).map(r => r.fips.slice(0, 2)));
+    const feats = geo.features.filter(f => prefixes.has(f.id.slice(0, 2)));
+    const b = path.bounds({ type: "FeatureCollection", features: feats });   // [[left, top], [right, bottom]]
+    // territories like PR are not drawn by AlbersUsa, so their bounds are not usable
+    if (feats.length && isFinite(b[0][0])) {
+      const w = b[1][0] - b[0][0], h = b[1][1] - b[0][1];
+      k = Math.min(8, 0.9 / Math.max(w / 975, h / 610));   // how much to scale so the state fills the map
+      tx = 487 - k * (b[0][0] + w / 2);                     // then move the state's center to the map's center
+      ty = 305 - k * (b[0][1] + h / 2);
+    }
+  }
+  d3.select("#zoomg").transition().duration(750).attr("transform", `translate(${tx},${ty}) scale(${k})`);
+}
+
 function drawLegend(color) {
   const svg = d3.select("#map");
   svg.selectAll(".legend").remove();
