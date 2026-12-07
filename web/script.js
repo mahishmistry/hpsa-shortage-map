@@ -75,6 +75,7 @@ function update() {
   d3.selectAll(".county")
     .attr("fill", f => byFips.has(f.id) ? color(+byFips.get(f.id)["score_" + disc]) : "#eee")
     .classed("selected", f => f.id === selected);
+  d3.selectAll(".county.selected").raise();   // so its black outline is not hidden by neighbors
 
   drawBars(rows, disc);
   drawScatter(rows, disc);
@@ -89,8 +90,8 @@ function drawLegend(color) {
   d3.range(0, 200, 4).forEach(i => {
     g.append("rect").attr("x", i).attr("width", 4).attr("height", 10).attr("fill", color(lo + (hi - lo) * i / 200));
   });
-  g.append("text").attr("y", 22).attr("font-size", 11).text(lo);
-  g.append("text").attr("x", 200).attr("y", 22).attr("font-size", 11).attr("text-anchor", "end").text(hi);
+  g.append("text").attr("y", 22).attr("font-size", 11).text(Math.round(lo));
+  g.append("text").attr("x", 200).attr("y", 22).attr("font-size", 11).attr("text-anchor", "end").text(Math.round(hi));
   g.append("text").attr("y", -4).attr("font-size", 11).text("HPSA score");
 }
 
@@ -101,35 +102,36 @@ function showTooltip(event, f) {
   const score = +r["score_" + disc];
   tooltip.style("display", "block")
     .style("left", (event.pageX + 12) + "px").style("top", (event.pageY + 12) + "px")
-    .html(`<b>${r.county_name}, ${r.state}</b><br>${DISC[disc]} score: ${score || "none"}<br>FTE needed: ${r["fte_" + disc] || 0}<br>Poverty: ${r.poverty === "" ? "-" : (+r.poverty).toFixed(1) + "%"}`);
+    .html(`<b>${r.county_name}</b><br>${DISC[disc]} score: ${score || "none"}<br>FTE needed: ${r["fte_" + disc] || 0}<br>Poverty: ${r.poverty === "" ? "-" : (+r.poverty).toFixed(1) + "%"}`);
 }
 
 function drawBars(rows, disc) {
   const svg = d3.select("#bars");
   svg.selectAll("*").remove();
   const top = rows.slice().sort((a, b) => b["score_" + disc] - a["score_" + disc] || b["fte_" + disc] - a["fte_" + disc]).slice(0, 10);
-  const x = d3.scaleLinear().domain([0, 26]).range([0, 280]);
+  const x = d3.scaleLinear().domain([0, 26]).range([0, 230]);
   const y = d3.scaleBand().domain(top.map(r => r.fips)).range([10, 290]).padding(0.2);
   const g = svg.selectAll("g").data(top).enter().append("g")
-    .attr("transform", r => `translate(140, ${y(r.fips)})`)
+    .attr("transform", r => `translate(165, ${y(r.fips)})`)
     .style("cursor", "pointer")
     .on("click", (e, r) => { selected = r.fips; update(); });
   g.append("rect").attr("width", r => x(+r["score_" + disc])).attr("height", y.bandwidth())
     .attr("fill", r => r.fips === selected ? "#1f77b4" : "#d62728");
   g.append("text").attr("x", -5).attr("y", y.bandwidth() / 2 + 4).attr("text-anchor", "end").attr("font-size", 11)
-    .text(r => (r.county_name + ", " + r.state).slice(0, 22));
+    .text(r => r.county_name.length > 26 ? r.county_name.slice(0, 25) + "…" : r.county_name);
   g.append("text").attr("x", r => x(+r["score_" + disc]) + 4).attr("y", y.bandwidth() / 2 + 4).attr("font-size", 11)
     .text(r => r["score_" + disc]);
+  if (!top.length) svg.append("text").attr("x", 20).attr("y", 40).attr("font-size", 12).text("No counties match the filters.");
 }
 
 function drawScatter(rows, disc) {
   const svg = d3.select("#scatter");
   svg.selectAll("*").remove();
-  const x = d3.scaleLinear().domain([0, 26]).range([40, 420]);
+  const x = d3.scaleLinear().domain([0, 26]).range([40, 440]);
   const y = d3.scaleLinear().domain([0, 100]).range([270, 10]);
   svg.append("g").attr("transform", "translate(0,270)").call(d3.axisBottom(x));
   svg.append("g").attr("transform", "translate(40,0)").call(d3.axisLeft(y));
-  svg.append("text").attr("x", 230).attr("y", 298).attr("text-anchor", "middle").attr("font-size", 11).text("HPSA score");
+  svg.append("text").attr("x", 240).attr("y", 310).attr("text-anchor", "middle").attr("font-size", 11).text("HPSA score");
   svg.append("text").attr("transform", "rotate(-90)").attr("x", -140).attr("y", 12).attr("text-anchor", "middle").attr("font-size", 11).text("% below poverty");
   svg.selectAll("circle").data(rows.filter(r => r.poverty !== "")).enter().append("circle")
     .attr("cx", r => x(+r["score_" + disc])).attr("cy", r => y(+r.poverty))
@@ -137,15 +139,15 @@ function drawScatter(rows, disc) {
     .attr("fill", r => r.rural === "True" ? "#e08214" : "#5e3c99").attr("opacity", 0.6)
     .style("cursor", "pointer")
     .on("click", (e, r) => { selected = r.fips; update(); });
-  svg.append("text").attr("x", 300).attr("y", 20).attr("font-size", 11).attr("fill", "#e08214").text("● rural");
-  svg.append("text").attr("x", 360).attr("y", 20).attr("font-size", 11).attr("fill", "#5e3c99").text("● urban");
+  svg.append("text").attr("x", 330).attr("y", 20).attr("font-size", 11).attr("fill", "#e08214").text("● rural");
+  svg.append("text").attr("x", 385).attr("y", 20).attr("font-size", 11).attr("fill", "#5e3c99").text("● urban");
 }
 
 function drawDetails(disc) {
   const box = d3.select("#details");
   const r = counties.find(c => c.fips === selected);
   if (!r) { box.text("Click a county on the map."); return; }
-  let html = `<b>${r.county_name}, ${r.state}</b> - ${r.rural === "True" ? "rural" : "urban"}, poverty ${r.poverty === "" ? "unknown" : (+r.poverty).toFixed(1) + "%"}
+  let html = `<b>${r.county_name}</b> - ${r.rural === "True" ? "rural" : "urban"}, poverty ${r.poverty === "" ? "unknown" : (+r.poverty).toFixed(1) + "%"}
     <table><tr><th>Discipline</th><th>Score</th><th>FTE needed</th><th>Years designated</th></tr>`;
   for (const k in DISC) {
     html += `<tr><td>${DISC[k]}</td><td>${r["score_" + k] || "-"}</td><td>${r["fte_" + k] || "-"}</td><td>${r["years_designated_" + k] || "-"}</td></tr>`;
