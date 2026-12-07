@@ -40,11 +40,17 @@ Promise.all([
     .on("click", (e, f) => { selected = f.id; update(); });
 
   // filters
-  d3.selectAll("#disc, #state, #area").on("change", update);
+  d3.selectAll("#disc, #state, #area, #measure").on("change", update);
   d3.select("#min").on("input", function () { d3.select("#minVal").text(this.value); update(); });
 
   update();
 });
+
+// value the map and bar chart are showing (score or years designated)
+function value(r, disc) {
+  const m = d3.select("#measure").property("value");
+  return m === "years" ? +r["years_designated_" + disc] : +r["score_" + disc];
+}
 
 // apply the filters and return the counties to show
 function filtered() {
@@ -64,10 +70,15 @@ function filtered() {
 
 function update() {
   const disc = d3.select("#disc").property("value");
+  const measure = d3.select("#measure").property("value");
   const rows = filtered();
   const byFips = new Map(rows.map(r => [r.fips, r]));
-  const scores = rows.map(r => +r["score_" + disc]);
-  const color = d3.scaleSequential(d3.interpolateYlOrRd).domain([d3.min(scores) || 0, d3.max(scores) || 26]);
+
+  // red scale for severity, blue scale for time, so red always means "how bad"
+  const vals = rows.map(r => value(r, disc)).filter(v => !isNaN(v));
+  const scheme = measure === "years" ? d3.interpolateBlues : d3.interpolateYlOrRd;
+  const lo = d3.min(vals) || 0, hi = d3.max(vals) || 26;
+  const color = d3.scaleSequential(scheme).domain([lo, hi === lo ? lo + 1 : hi]);
 
   // summary
   d3.select("#nCounties").text(rows.length);
@@ -76,15 +87,17 @@ function update() {
 
   // map colors
   d3.selectAll(".county")
-    .attr("fill", f => byFips.has(f.id) ? color(+byFips.get(f.id)["score_" + disc]) : "#eee")
+    .attr("fill", f => byFips.has(f.id) ? color(value(byFips.get(f.id), disc)) : "#eee")
     .classed("selected", f => f.id === selected);
   d3.selectAll(".county.selected").raise();   // so its black outline is not hidden by neighbors
+
   const state = d3.select("#state").property("value");
   if (state !== lastState) { zoomTo(state); lastState = state; }
-  drawBars(rows, disc);
+
+  drawBars(rows, disc, measure);
   drawScatter(rows, disc);
   drawDetails(disc);
-  drawLegend(color);
+  drawLegend(color, measure);
 }
 // zoom the map to the chosen state, or back out to the whole country
 function zoomTo(state) {
@@ -104,7 +117,7 @@ function zoomTo(state) {
   d3.select("#zoomg").transition().duration(750).attr("transform", `translate(${tx},${ty}) scale(${k})`);
 }
 
-function drawLegend(color) {
+function drawLegend(color, measure) {
   const svg = d3.select("#map");
   svg.selectAll(".legend").remove();
   const g = svg.append("g").attr("class", "legend").attr("transform", "translate(600, 580)");
@@ -114,7 +127,7 @@ function drawLegend(color) {
   });
   g.append("text").attr("y", 22).attr("font-size", 11).text(Math.round(lo));
   g.append("text").attr("x", 200).attr("y", 22).attr("font-size", 11).attr("text-anchor", "end").text(Math.round(hi));
-  g.append("text").attr("y", -4).attr("font-size", 11).text("HPSA score");
+  g.append("text").attr("y", -4).attr("font-size", 11).text(measure === "years" ? "Years designated" : "HPSA score");
 }
 
 function showTooltip(event, f) {
@@ -124,25 +137,29 @@ function showTooltip(event, f) {
   const score = +r["score_" + disc];
   tooltip.style("display", "block")
     .style("left", (event.pageX + 12) + "px").style("top", (event.pageY + 12) + "px")
-    .html(`<b>${r.county_name}</b><br>${DISC[disc]} score: ${score || "none"}<br>FTE needed: ${r["fte_" + disc] || 0}<br>Poverty: ${r.poverty === "" ? "-" : (+r.poverty).toFixed(1) + "%"}`);
+    .html(`<b>${r.county_name}</b><br>${DISC[disc]} score: ${score || "none"}<br>FTE needed: ${r["fte_" + disc] || 0}<br>Years designated: ${r["years_designated_" + disc] || "-"}<br>Poverty: ${r.poverty === "" ? "-" : (+r.poverty).toFixed(1) + "%"}`);
 }
 
-function drawBars(rows, disc) {
+function drawBars(rows, disc, measure) {
   const svg = d3.select("#bars");
   svg.selectAll("*").remove();
-  const top = rows.slice().sort((a, b) => b["score_" + disc] - a["score_" + disc] || b["fte_" + disc] - a["fte_" + disc]).slice(0, 10);
-  const x = d3.scaleLinear().domain([0, 26]).range([0, 230]);
+  d3.select("#barTitle").text(measure === "years" ? "Top 10 counties by years designated" : "Top 10 counties by score");
+  const top = rows.slice()
+    .sort((a, b) => value(b, disc) - value(a, disc) || b["fte_" + disc] - a["fte_" + disc])
+    .slice(0, 10);
+  const maxX = measure === "years" ? (d3.max(top, r => value(r, disc)) || 1) : 26;
+  const x = d3.scaleLinear().domain([0, maxX]).range([0, 230]);
   const y = d3.scaleBand().domain(top.map(r => r.fips)).range([10, 290]).padding(0.2);
   const g = svg.selectAll("g").data(top).enter().append("g")
     .attr("transform", r => `translate(165, ${y(r.fips)})`)
     .style("cursor", "pointer")
     .on("click", (e, r) => { selected = r.fips; update(); });
-  g.append("rect").attr("width", r => x(+r["score_" + disc])).attr("height", y.bandwidth())
-    .attr("fill", r => r.fips === selected ? "#1f77b4" : "#d62728");
+  g.append("rect").attr("width", r => x(value(r, disc))).attr("height", y.bandwidth())
+    .attr("fill", r => r.fips === selected ? "#1f77b4" : (measure === "years" ? "#4a7fb5" : "#d62728"));
   g.append("text").attr("x", -5).attr("y", y.bandwidth() / 2 + 4).attr("text-anchor", "end").attr("font-size", 11)
     .text(r => r.county_name.length > 26 ? r.county_name.slice(0, 25) + "…" : r.county_name);
-  g.append("text").attr("x", r => x(+r["score_" + disc]) + 4).attr("y", y.bandwidth() / 2 + 4).attr("font-size", 11)
-    .text(r => r["score_" + disc]);
+  g.append("text").attr("x", r => x(value(r, disc)) + 4).attr("y", y.bandwidth() / 2 + 4).attr("font-size", 11)
+    .text(r => measure === "years" ? value(r, disc).toFixed(1) + " yrs" : value(r, disc));
   if (!top.length) svg.append("text").attr("x", 20).attr("y", 40).attr("font-size", 12).text("No counties match the filters.");
 }
 

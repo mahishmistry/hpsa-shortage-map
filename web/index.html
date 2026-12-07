@@ -34,7 +34,11 @@
 
       <label>Minimum score: <span id="minVal">0</span></label>
       <input type="range" id="min" min="0" max="26" value="0">
-
+      <label>Color map and rank by</label>
+      <select id="measure">
+        <option value="score">HPSA score (how severe)</option>
+        <option value="years">Years designated (how long)</option>
+      </select>
       <h3>Summary</h3>
       <p>Counties with a shortage: <b id="nCounties">-</b></p>
       <p>Providers needed (FTE): <b id="nFte">-</b></p>
@@ -44,13 +48,13 @@
     <!-- map -->
     <div class="map">
       <svg id="map" viewBox="0 0 975 610"></svg>
-      <p class="small">Darker red = higher HPSA score. Hover for values, click a county for details.</p>
+      <p class="small">Darker = higher value. Hover for values, click a county for details.</p>
     </div>
   </div>
 
   <div class="row">
     <div class="half">
-      <h3>Top 10 counties by score</h3>
+      <h3 id="barTitle">Top 10 counties by score</h3>
       <svg id="bars" width="460" height="300"></svg>
     </div>
     <div class="half">
