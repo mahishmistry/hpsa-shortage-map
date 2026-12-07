@@ -39,6 +39,14 @@
         <option value="score">HPSA score (how severe)</option>
         <option value="years">Years designated (how long)</option>
       </select>
+      <h3>Distance from home</h3>
+      <label>Home county</label>
+      <input id="home" list="countyList" placeholder="e.g. Hampshire County, MA">
+      <datalist id="countyList"></datalist>
+      <button id="useSelected">Use selected county as home</button>
+
+      <label>Within <span id="distVal">any distance</span></label>
+      <input type="range" id="dist" min="0" max="600" step="25" value="0">
       <h3>Summary</h3>
       <p>Counties with a shortage: <b id="nCounties">-</b></p>
       <p>Providers needed (FTE): <b id="nFte">-</b></p>

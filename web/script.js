@@ -4,6 +4,8 @@
 const DISC = { mh: "Mental Health", pc: "Primary Care", dn: "Dental Health" };
 let counties = [], designations = [], geo = null;
 let selected = null;
+let home = null;       // county row picked as "home"
+let zoomK = 1;         // current map zoom, used to keep the home dot the same size
 let lastState = "";    // so we only zoom when the state dropdown changes
 let projection, path;  // the map projection, shared with zoomTo()
 
@@ -28,7 +30,9 @@ Promise.all([
   const states = [...new Set(counties.map(r => r.state))].sort();
   d3.select("#state").selectAll("option.s").data(states).enter()
     .append("option").attr("class", "s").attr("value", s => s).text(s => s);
-
+  // home county autocomplete list
+  d3.select("#countyList").selectAll("option").data(counties.filter(r => r.lat !== "")).enter()
+    .append("option").attr("value", r => r.county_name);
   // draw the map once, then color it in update()
   projection = d3.geoAlbersUsa().scale(1300).translate([487, 305]);
   path = d3.geoPath(projection);
@@ -38,13 +42,39 @@ Promise.all([
     .on("mousemove", showTooltip)
     .on("mouseout", () => tooltip.style("display", "none"))
     .on("click", (e, f) => { selected = f.id; update(); });
-
+  zg.append("circle").attr("id", "homeDot").attr("display", "none");
   // filters
   d3.selectAll("#disc, #state, #area, #measure").on("change", update);
   d3.select("#min").on("input", function () { d3.select("#minVal").text(this.value); update(); });
-
+  d3.select("#dist").on("input", function () {
+    let txt = +this.value === 0 ? "any distance" : this.value + " miles";
+    if (!home && +this.value > 0) txt += " (pick a home county first)";
+    d3.select("#distVal").text(txt);
+    update();
+  });
+  d3.select("#home").on("change", function () {
+    home = counties.find(r => r.county_name === this.value && r.lat !== "") || null;
+    update();
+  });
+  d3.select("#useSelected").on("click", () => {
+    const r = counties.find(c => c.fips === selected && c.lat !== "");
+    if (!r) return;
+    home = r;
+    d3.select("#home").property("value", r.county_name);
+    update();
+  });
   update();
 });
+
+// rough distance in miles between a county and home:
+// 1 degree of latitude is about 69 miles, and a degree of longitude
+// gets shorter further north, so it is scaled by cos(latitude)
+function distFromHome(r) {
+  if (!home || r.lat === "") return null;
+  const dy = (+r.lat - +home.lat) * 69;
+  const dx = (+r.lon - +home.lon) * 69 * Math.cos(+home.lat * Math.PI / 180);
+  return Math.sqrt(dx * dx + dy * dy);
+}
 
 // value the map and bar chart are showing (score or years designated)
 function value(r, disc) {
@@ -58,13 +88,19 @@ function filtered() {
   const state = d3.select("#state").property("value");
   const area = d3.select("#area").property("value");
   const min = +d3.select("#min").property("value");
+  const maxDist = +d3.select("#dist").property("value");
   return counties.filter(r => {
     const score = +r["score_" + disc];
     if (!(score > 0)) return false;
     if (state && r.state !== state) return false;
     if (area === "rural" && r.rural !== "True") return false;
     if (area === "urban" && r.rural === "True") return false;
-    return score >= min;
+    if (score < min) return false;
+    if (home && maxDist > 0) {
+      const dist = distFromHome(r);
+      if (dist === null || dist > maxDist) return false;
+    }
+    return true;
   });
 }
 
@@ -90,31 +126,56 @@ function update() {
     .attr("fill", f => byFips.has(f.id) ? color(value(byFips.get(f.id), disc)) : "#eee")
     .classed("selected", f => f.id === selected);
   d3.selectAll(".county.selected").raise();   // so its black outline is not hidden by neighbors
+  d3.select("#homeDot").raise();
 
+  // zoom again only when the state, home county, or distance changes
   const state = d3.select("#state").property("value");
-  if (state !== lastState) { zoomTo(state); lastState = state; }
+  const maxDist = +d3.select("#dist").property("value");
+  const zoomKey = state + "|" + (home && maxDist > 0 ? home.fips + "|" + maxDist : "");
+  if (zoomKey !== lastState) { zoomTo(state); lastState = zoomKey; }
+  drawHome();
 
   drawBars(rows, disc, measure);
   drawScatter(rows, disc);
   drawDetails(disc);
   drawLegend(color, measure);
 }
-// zoom the map to the chosen state, or back out to the whole country
+// zoom the map to the counties near home, or the chosen state, or back out to the whole country
 function zoomTo(state) {
   let k = 1, tx = 0, ty = 0;   // scale 1 and no move = the whole country
-  if (state) {
+  const maxDist = +d3.select("#dist").property("value");
+  let feats = [];
+  if (home && maxDist > 0) {
+    // every county within the distance (and in the chosen state, if there is one)
+    const near = counties.filter(r => {
+      const d = distFromHome(r);
+      return d !== null && d <= maxDist && (!state || r.state === state);
+    });
+    const ids = new Set(near.map(r => r.fips));
+    feats = geo.features.filter(f => ids.has(f.id));
+  } else if (state) {
     const prefixes = new Set(counties.filter(r => r.state === state).map(r => r.fips.slice(0, 2)));
-    const feats = geo.features.filter(f => prefixes.has(f.id.slice(0, 2)));
-    const b = path.bounds({ type: "FeatureCollection", features: feats });   // [[left, top], [right, bottom]]
-    // territories like PR are not drawn by AlbersUsa, so their bounds are not usable
-    if (feats.length && isFinite(b[0][0])) {
-      const w = b[1][0] - b[0][0], h = b[1][1] - b[0][1];
-      k = Math.min(8, 0.9 / Math.max(w / 975, h / 610));   // how much to scale so the state fills the map
-      tx = 487 - k * (b[0][0] + w / 2);                     // then move the state's center to the map's center
-      ty = 305 - k * (b[0][1] + h / 2);
-    }
+    feats = geo.features.filter(f => prefixes.has(f.id.slice(0, 2)));
   }
+  const b = path.bounds({ type: "FeatureCollection", features: feats });   // [[left, top], [right, bottom]]
+  // territories like PR are not drawn by AlbersUsa, so their bounds are not usable
+  if (feats.length && isFinite(b[0][0])) {
+    const w = b[1][0] - b[0][0], h = b[1][1] - b[0][1];
+    k = Math.min(8, 0.9 / Math.max(w / 975, h / 610));   // how much to scale so the area fills the map
+    tx = 487 - k * (b[0][0] + w / 2);                     // then move the area's center to the map's center
+    ty = 305 - k * (b[0][1] + h / 2);
+  }
+  zoomK = k;
   d3.select("#zoomg").transition().duration(750).attr("transform", `translate(${tx},${ty}) scale(${k})`);
+  d3.select("#homeDot").transition().duration(750).attr("r", 6 / zoomK).attr("stroke-width", 2 / zoomK);
+}
+
+function drawHome() {
+  const dot = d3.select("#homeDot");
+  const p = home ? projection([+home.lon, +home.lat]) : null;
+  if (!p) { dot.attr("display", "none"); return; }
+  dot.attr("display", null).attr("cx", p[0]).attr("cy", p[1])
+    .attr("r", 6 / zoomK).attr("stroke-width", 2 / zoomK);
 }
 
 function drawLegend(color, measure) {
@@ -127,7 +188,10 @@ function drawLegend(color, measure) {
   });
   g.append("text").attr("y", 22).attr("font-size", 11).text(Math.round(lo));
   g.append("text").attr("x", 200).attr("y", 22).attr("font-size", 11).attr("text-anchor", "end").text(Math.round(hi));
-  g.append("text").attr("y", -4).attr("font-size", 11).text(measure === "years" ? "Years designated" : "HPSA score");
+  if (home) {
+    g.append("circle").attr("cx", -90).attr("cy", 5).attr("r", 5).attr("class", "homeKey");
+    g.append("text").attr("x", -80).attr("y", 9).attr("font-size", 11).text("home");
+  }
 }
 
 function showTooltip(event, f) {
@@ -135,9 +199,14 @@ function showTooltip(event, f) {
   const r = counties.find(c => c.fips === f.id);
   if (!r) return;
   const score = +r["score_" + disc];
+  const dist = distFromHome(r);
   tooltip.style("display", "block")
     .style("left", (event.pageX + 12) + "px").style("top", (event.pageY + 12) + "px")
-    .html(`<b>${r.county_name}</b><br>${DISC[disc]} score: ${score || "none"}<br>FTE needed: ${r["fte_" + disc] || 0}<br>Years designated: ${r["years_designated_" + disc] || "-"}<br>Poverty: ${r.poverty === "" ? "-" : (+r.poverty).toFixed(1) + "%"}`);
+    .html(`<b>${r.county_name}</b><br>${DISC[disc]} score: ${score || "none"}` +
+      `<br>FTE needed: ${r["fte_" + disc] || 0}` +
+      `<br>Years designated: ${r["years_designated_" + disc] || "-"}` +
+      `<br>Poverty: ${r.poverty === "" ? "-" : (+r.poverty).toFixed(1) + "%"}` +
+      (dist !== null ? `<br>${Math.round(dist)} miles from home` : ""));
 }
 
 function drawBars(rows, disc, measure) {
@@ -186,8 +255,10 @@ function drawDetails(disc) {
   const box = d3.select("#details");
   const r = counties.find(c => c.fips === selected);
   if (!r) { box.text("Click a county on the map."); return; }
-  let html = `<b>${r.county_name}</b> - ${r.rural === "True" ? "rural" : "urban"}, poverty ${r.poverty === "" ? "unknown" : (+r.poverty).toFixed(1) + "%"}
-    <table><tr><th>Discipline</th><th>Score</th><th>FTE needed</th><th>Years designated</th></tr>`;
+  const dist = distFromHome(r);
+  let html = `<b>${r.county_name}</b> - ${r.rural === "True" ? "rural" : "urban"}, poverty ${r.poverty === "" ? "unknown" : (+r.poverty).toFixed(1) + "%"}` +
+    (dist !== null ? `, ${Math.round(dist)} miles from home` : "") +
+    `<table><tr><th>Discipline</th><th>Score</th><th>FTE needed</th><th>Years designated</th></tr>`;
   for (const k in DISC) {
     html += `<tr><td>${DISC[k]}</td><td>${r["score_" + k] || "-"}</td><td>${r["fte_" + k] || "-"}</td><td>${r["years_designated_" + k] || "-"}</td></tr>`;
   }
