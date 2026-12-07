@@ -20,7 +20,8 @@ Promise.all([
   designations = d;
   geo = g;
   if (src.startsWith("MOCK")) d3.select("#note").text("Test data - not the real HRSA numbers yet");
-
+  // a few poverty values in the raw file are not real percents (over 100), treat them as missing
+  counties.forEach(r => { if (r.poverty !== "" && +r.poverty > 100) r.poverty = ""; });
   // fill the state dropdown
   const states = [...new Set(counties.map(r => r.state))].sort();
   d3.select("#state").selectAll("option.s").data(states).enter()
@@ -100,7 +101,7 @@ function showTooltip(event, f) {
   const score = +r["score_" + disc];
   tooltip.style("display", "block")
     .style("left", (event.pageX + 12) + "px").style("top", (event.pageY + 12) + "px")
-    .html(`<b>${r.county_name}, ${r.state}</b><br>${DISC[disc]} score: ${score || "none"}<br>FTE needed: ${r["fte_" + disc] || 0}<br>Poverty: ${(+r.poverty).toFixed(1)}%`);
+    .html(`<b>${r.county_name}, ${r.state}</b><br>${DISC[disc]} score: ${score || "none"}<br>FTE needed: ${r["fte_" + disc] || 0}<br>Poverty: ${r.poverty === "" ? "-" : (+r.poverty).toFixed(1) + "%"}`);
 }
 
 function drawBars(rows, disc) {
@@ -125,7 +126,7 @@ function drawScatter(rows, disc) {
   const svg = d3.select("#scatter");
   svg.selectAll("*").remove();
   const x = d3.scaleLinear().domain([0, 26]).range([40, 420]);
-  const y = d3.scaleLinear().domain([0, 50]).range([270, 10]);
+  const y = d3.scaleLinear().domain([0, 100]).range([270, 10]);
   svg.append("g").attr("transform", "translate(0,270)").call(d3.axisBottom(x));
   svg.append("g").attr("transform", "translate(40,0)").call(d3.axisLeft(y));
   svg.append("text").attr("x", 230).attr("y", 298).attr("text-anchor", "middle").attr("font-size", 11).text("HPSA score");
@@ -144,7 +145,7 @@ function drawDetails(disc) {
   const box = d3.select("#details");
   const r = counties.find(c => c.fips === selected);
   if (!r) { box.text("Click a county on the map."); return; }
-  let html = `<b>${r.county_name}, ${r.state}</b> - ${r.rural === "True" ? "rural" : "urban"}, poverty ${(+r.poverty).toFixed(1)}%
+  let html = `<b>${r.county_name}, ${r.state}</b> - ${r.rural === "True" ? "rural" : "urban"}, poverty ${r.poverty === "" ? "unknown" : (+r.poverty).toFixed(1) + "%"}
     <table><tr><th>Discipline</th><th>Score</th><th>FTE needed</th><th>Years designated</th></tr>`;
   for (const k in DISC) {
     html += `<tr><td>${DISC[k]}</td><td>${r["score_" + k] || "-"}</td><td>${r["fte_" + k] || "-"}</td><td>${r["years_designated_" + k] || "-"}</td></tr>`;

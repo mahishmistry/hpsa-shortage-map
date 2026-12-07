@@ -98,6 +98,8 @@ def clean(raw):
     d = d[d["status"].isin(KEEP_STATUS)]
     for c in ["score", "fte", "population", "poverty", "lat", "lon"]:
         d[c] = pd.to_numeric(d[c], errors="coerce")
+    # a few rows (U.S. territories) have poverty values over 100, which can't be percents
+    d.loc[d["poverty"] > 100, "poverty"] = np.nan
     d["designated"] = pd.to_datetime(d["designated"], errors="coerce")
     d["updated"] = pd.to_datetime(d["updated"], errors="coerce")
     # county FIPS: first 5 digits of whatever geo id we found (tract GEOIDs start with the county FIPS)
