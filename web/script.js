@@ -65,6 +65,7 @@ Promise.all([
     update();
   });
     d3.select("#clearBrush").on("click", () => { brushBox = null; update(); });
+    d3.select("#reset").on("click", resetAll);
   update();
 });
 
@@ -82,6 +83,18 @@ function distFromHome(r) {
 function value(r, disc) {
   const m = d3.select("#measure").property("value");
   return m === "years" ? +r["years_designated_" + disc] : +r["score_" + disc];
+}
+// put every control back to its starting value
+function resetAll() {
+  d3.select("#disc").property("value", "mh");
+  d3.select("#state").property("value", "");
+  d3.select("#area").property("value", "both");
+  d3.select("#measure").property("value", "score");
+  d3.select("#min").property("value", 0); d3.select("#minVal").text(0);
+  d3.select("#dist").property("value", 0); d3.select("#distVal").text("any distance");
+  d3.select("#home").property("value", "");
+  home = null; selected = null; brushBox = null;
+  update();
 }
 
 // apply the filters and return the counties to show
