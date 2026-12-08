@@ -6,6 +6,7 @@ It shows every county's Health Professional Shortage Area (HPSA) designation fro
 
 ## Table of Contents
 
+- [Try it online](#try-it-online)
 - [Install](#install)
 - [Usage](#usage)
 - [Where the data comes from](#where-the-data-comes-from)
@@ -13,6 +14,15 @@ It shows every county's Health Professional Shortage Area (HPSA) designation fro
 - [Known limitations](#known-limitations)
 - [Maintainers](#maintainers)
 - [Credits](#credits)
+
+## Try it online
+
+If you just want to explore the map, open the hosted version. There is nothing to install:
+
+https://mahishmistry.github.io/hpsa-shortage-map/web/
+
+> [!NOTE]
+> The hosted version uses the data files saved in this repository, so it can be behind HRSA's latest list. For the most current designations, install the project and rebuild the data (see [Where the data comes from](#where-the-data-comes-from)).
 
 ## Install
 
